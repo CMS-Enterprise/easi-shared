@@ -84,7 +84,7 @@ test-layer: ## Test the built layer: version, freshclam update, clean and EICAR 
 		/tmp/opt/bin/clamscan --database=/tmp/clamav --no-summary /tmp/clean.txt; \
 		echo WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo= | base64 -d > /tmp/eicar.txt; \
 		rc=0; out=$$(/tmp/opt/bin/clamscan --database=/tmp/clamav --no-summary /tmp/eicar.txt) || rc=$$?; echo "$$out"; \
-		if [ "$$rc" -ne 1 ] || ! grep -q "Eicar-Test-Signature FOUND" <<< "$$out"; then echo "EICAR not detected (clamscan exit $$rc; 1 means found, 2 means error)"; exit 1; fi; \
+		if [ "$$rc" -ne 1 ] || ! grep -Eqi ": [^[:space:]]*eicar[^[:space:]]* FOUND$$" <<< "$$out"; then echo "EICAR not detected (clamscan exit $$rc; 1 means found, 2 means error)"; exit 1; fi; \
 		/tmp/opt/bin/clamscan --database=/tmp/clamav --version'
 	@echo "$(GREEN)✓ ClamAV $(CLAMAV_VERSION) layer works$(NC)"
 
