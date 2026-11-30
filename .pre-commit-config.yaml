@@ -5,10 +5,10 @@ repos:
     hooks:
       - id: no-commit-to-branch
         args: [
-          '--pattern', '^(?!((feature\/EASI-\d{1,5})|((EASI-\d{1,5}|NOREF|dependabot)\/[a-zA-Z0-9\-\._/]+))$).*',
+          '--pattern', '^(?!((feature\/EASI-\d{1,5})|((EASI-\d{1,5}|MINT-\d{1,5}|NOREF|dependabot)\/[a-zA-Z0-9\-\._/]+))$).*',
         ]
         name: Enforce branch naming pattern
-        description: Enforces branch naming policy. Allowed branch patterns are 'EASI-#/*', 'feature/EASI-#/*', and 'NOREF/*'. 'main', 'master', and 'dependabot/*' are also allowed for CI purposes.
+        description: Enforces branch naming policy. Allowed branch patterns are 'EASI-#/*', 'MINT-#/*', 'feature/EASI-#/*', and 'NOREF/*'. 'main', 'master', and 'dependabot/*' are also allowed for CI purposes.
   - repo: https://github.com/Bahjat/pre-commit-golang
     rev: c3086eea8af86847dbdff2e46b85a5fe3c9d9656
     hooks:
