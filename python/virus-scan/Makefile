@@ -1,8 +1,9 @@
-.PHONY: help defs layer package clean deploy all upload-defs test
+.PHONY: help defs layer test-layer package clean deploy deploy-layer all upload-defs test
 
 # Configuration
 FUNCTION_NAME := s3-anti-virus-scan
-LAYER_NAME := clamav-antivirus-layer
+LAYER_NAME := ClamAVLayer
+CLAMAV_VERSION := $(shell sed -n 's/^ARG CLAMAV_VERSION=//p' Dockerfile)
 RUNTIME := python3.14
 REGION := us-east-1
 AV_DEFINITION_S3_BUCKET := aws-cms-cmmi-mint-dev-app-virus-scans
@@ -66,6 +67,26 @@ layer: ## Build ClamAV Lambda layer
 	@echo "Layer location: $(LAYER_DIR)/clamav-layer.zip"
 	@ls -lh $(LAYER_DIR)/clamav-layer.zip
 
+# Runs the built layer the way Lambda does (non-root, ClamAV libraries found through
+# LD_LIBRARY_PATH): checks the version, updates definitions with freshclam using
+# freshclam.conf, then scans a clean file and the EICAR test file. The EICAR file
+# is decoded inside the container so its plain text isn't in this repo.
+test-layer: ## Test the built layer: version, freshclam update, clean and EICAR scans
+	@echo "$(BLUE)=== Testing ClamAV Lambda Layer ===$(NC)"
+	@docker run --rm --platform linux/amd64 --user 1000:1000 \
+		-v "$(CURDIR)/$(LAYER_DIR)/clamav-layer.zip:/layer.zip:ro" \
+		--entrypoint /bin/bash public.ecr.aws/lambda/python:3.14 -euo pipefail -c '\
+		python3 -m zipfile -e /layer.zip /tmp/opt && chmod +x /tmp/opt/bin/*; \
+		export LD_LIBRARY_PATH=/tmp/opt/lib; mkdir -p /tmp/clamav; \
+		/tmp/opt/bin/clamscan --version | grep -qx "ClamAV $(CLAMAV_VERSION)"; \
+		/tmp/opt/bin/freshclam --datadir=/tmp/clamav --config-file=/tmp/opt/etc/freshclam.conf --no-warnings; \
+		echo clean > /tmp/clean.txt; \
+		/tmp/opt/bin/clamscan --database=/tmp/clamav --no-summary /tmp/clean.txt; \
+		echo WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo= | base64 -d > /tmp/eicar.txt; \
+		if /tmp/opt/bin/clamscan --database=/tmp/clamav --no-summary /tmp/eicar.txt; then echo "EICAR not detected"; exit 1; fi; \
+		/tmp/opt/bin/clamscan --database=/tmp/clamav --version'
+	@echo "$(GREEN)✓ ClamAV $(CLAMAV_VERSION) layer works$(NC)"
+
 package: ## Package Lambda function code
 	@echo "$(BLUE)=== Packaging Lambda Function ===$(NC)"
 	@rm -rf package
@@ -89,7 +110,7 @@ deploy-layer: layer ## Deploy Lambda layer to AWS
 	@echo "$(BLUE)=== Publishing Lambda Layer ===$(NC)"
 	@aws lambda publish-layer-version \
 		--layer-name $(LAYER_NAME) \
-		--description "ClamAV binaries and libraries for virus scanning" \
+		--description "ClamAV $(CLAMAV_VERSION) binaries and libraries for virus scanning" \
 		--zip-file fileb://$(LAYER_DIR)/clamav-layer.zip \
 		--compatible-runtimes $(RUNTIME) \
 		--compatible-architectures x86_64 \

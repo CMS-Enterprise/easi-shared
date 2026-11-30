@@ -30,11 +30,9 @@ S3 Upload → Lambda Trigger → Virus Scan → Tag + Log + Notify
 - `metrics.py` - CloudWatch metrics integration
 
 ### Build Files
-- `Dockerfile.simple` - Builds ClamAV Lambda layer from pre-built packages
-- `build-simple.sh` - Script to build the ClamAV layer
-- `package-lambda.sh` - Script to package Lambda function code
-- `build-virus-defs.sh` - Script to download virus definitions locally
-- `upload-virus-defs.sh` - Script to upload virus definitions to S3
+- `Dockerfile` - Builds the ClamAV Lambda layer from Cisco Talos's official ClamAV release, pinned by version and checksum
+- `freshclam.conf` - freshclam config, installed in the layer at `/opt/etc/freshclam.conf`
+- `Makefile` - `make layer`, `make test-layer`, `make deploy-layer`, `make package`, `make defs` and `make upload-defs` (run `make help` for the full list)
 
 ### Configuration
 - `updated-iam-policy.json` - Complete IAM policy for Lambda execution role
@@ -65,10 +63,11 @@ S3 Upload → Lambda Trigger → Virus Scan → Tag + Log + Notify
 
 ```bash
 cd python/virus-scan
-./build-simple.sh
+make layer       # builds layer/clamav-layer.zip (~14 MB zipped, ~38 MB unzipped)
+make test-layer  # checks the version, runs freshclam, scans a clean file and the EICAR test file
 ```
 
-This creates `layer/clamav-layer.zip` (~30-50MB).
+The layer installs the ClamAV version pinned in `Dockerfile` (`CLAMAV_VERSION`, currently 1.4.7, the long-term support release). Don't switch back to Amazon Linux's `clamav` package: it's stuck on the end-of-life 0.103 series.
 
 ### 2. Upload Virus Definitions to S3
 
@@ -94,8 +93,8 @@ This creates `lambda-function.zip`.
 
 ```bash
 aws lambda publish-layer-version \
-  --layer-name clamav-antivirus-layer \
-  --description "ClamAV binaries and libraries for virus scanning" \
+  --layer-name ClamAVLayer \
+  --description "ClamAV 1.4.7 binaries and libraries for virus scanning" \
   --zip-file fileb://layer/clamav-layer.zip \
   --compatible-runtimes python3.14 \
   --compatible-architectures x86_64
@@ -112,7 +111,7 @@ aws lambda create-function \
   --zip-file fileb://lambda-function.zip \
   --timeout 300 \
   --memory-size 2048 \
-  --layers arn:aws:lambda:us-east-1:287978760228:layer:clamav-antivirus-layer:1 \
+  --layers arn:aws:lambda:us-east-1:287978760228:layer:ClamAVLayer:1 \
   --environment Variables='{
     "AV_DEFINITION_S3_BUCKET":"aws-cms-cmmi-mint-dev-app-virus-scans",
     "AV_DEFINITION_S3_PREFIX":"clamav_defs/",
@@ -263,23 +262,17 @@ Or automate with a scheduled Lambda/EventBridge rule.
 
 ### Update ClamAV Layer
 
-When ClamAV releases updates:
+When ClamAV releases a new version (https://github.com/Cisco-Talos/clamav/releases):
 
-```bash
-# Rebuild layer
-./build-simple.sh
+1. In `Dockerfile`, set `CLAMAV_VERSION` and `CLAMAV_RPM_SHA256` to the new release. The checksum is shown on the release's `clamav-<version>.linux.x86_64.rpm` asset.
+2. Build, test and publish the layer in each account:
 
-# Publish new version
-aws lambda publish-layer-version \
-  --layer-name clamav-antivirus-layer \
-  --zip-file fileb://layer/clamav-layer.zip \
-  --compatible-runtimes python3.14
+   ```bash
+   make layer test-layer
+   make deploy-layer  # publishes a new ClamAVLayer version
+   ```
 
-# Update function to use new layer version
-aws lambda update-function-configuration \
-  --function-name s3-anti-virus-scan \
-  --layers arn:aws:lambda:us-east-1:287978760228:layer:clamav-antivirus-layer:2
-```
+3. Point `lambda_layers` (MINT) or `av_lambda_layers` (EASi) at the new layer version in each environment's Terraform and apply.
 
 ## Troubleshooting
 
