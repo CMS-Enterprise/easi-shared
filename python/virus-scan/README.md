@@ -265,7 +265,7 @@ Or automate with a scheduled Lambda/EventBridge rule.
 The update function (`update.lambda_handler`) runs freshclam, then uploads the definitions to S3.
 
 - **freshclam failures fail the invocation.** Any exit code other than 0 or 1 (for example 2 for a bad config file, 5 for an unreachable mirror) raises, so the failure shows up in the function's `Errors` metric instead of quietly re-uploading old definitions.
-- **Superseded definitions are deleted from S3.** When freshclam applies an incremental update it replaces a database's `.cvd` with a `.cld` (or the reverse on a full re-download). After uploading, the function deletes the S3 copy with the other extension, so the scan function doesn't load both. It only deletes a file when the same database exists locally with the other extension. A failed delete is logged as an error and doesn't fail the update.
+- **Superseded definitions are deleted from S3.** When freshclam applies an incremental update it replaces a database's `.cvd` with a `.cld` (or the reverse on a full re-download). After uploading, the function deletes the S3 copy with the other extension, so the scan function doesn't load both. It only deletes a file when the same database exists locally with the other extension. A failed delete is logged as an error and doesn't fail the update. A scan that lists a file just before it's deleted re-lists the definitions and retries (up to 3 attempts), since the replacement is always uploaded before the old file is deleted.
 
 ### Update ClamAV Layer
 

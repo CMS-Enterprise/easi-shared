@@ -27,6 +27,10 @@ DEFS_LOADED = False
 # config file and 5 for an unreachable mirror.
 FRESHCLAM_SUCCESS_CODES = (0, 1)
 
+# How many times a scan lists and downloads the definitions when a listed file
+# disappears before it's downloaded (see download_virus_definitions).
+DEF_DOWNLOAD_ATTEMPTS = 3
+
 
 def update_defs_from_s3(s3_client, bucket, prefix):
     """
@@ -119,30 +123,48 @@ def download_virus_definitions(s3_client, bucket, prefix):
 
     logger.info(f"Checking virus definitions in s3://{bucket}/{prefix}")
 
-    # Determine what needs to be downloaded
-    to_download = update_defs_from_s3(s3_client, bucket, prefix)
+    # The update function deletes a definition file once freshclam has replaced
+    # it (see delete_superseded_defs_from_s3), always after uploading the
+    # replacement. A file listed here can therefore be gone by the time it's
+    # downloaded. When that happens, list again (the replacement is already
+    # there) and retry, rather than failing the scan.
+    for attempt in range(1, DEF_DOWNLOAD_ATTEMPTS + 1):
+        # Determine what needs to be downloaded
+        to_download = update_defs_from_s3(s3_client, bucket, prefix)
 
-    if not to_download:
-        logger.info("All virus definitions are up to date")
-        DEFS_LOADED = True
-        return
-
-    # Download each file
-    for filename, paths in to_download.items():
-        s3_path = paths['s3_path']
-        local_path = paths['local_path']
-
-        logger.info(f"Downloading {filename} from s3://{bucket}/{s3_path}")
+        if not to_download:
+            logger.info("All virus definitions are up to date")
+            DEFS_LOADED = True
+            return
 
         try:
-            s3_client.download_file(bucket, s3_path, local_path)
-            logger.info(f"Downloaded {filename} successfully")
+            # Download each file
+            for filename, paths in to_download.items():
+                s3_path = paths['s3_path']
+                local_path = paths['local_path']
+
+                logger.info(f"Downloading {filename} from s3://{bucket}/{s3_path}")
+                s3_client.download_file(bucket, s3_path, local_path)
+                logger.info(f"Downloaded {filename} successfully")
+            break
         except Exception as e:
+            if _is_not_found(e) and attempt < DEF_DOWNLOAD_ATTEMPTS:
+                logger.warning(
+                    f"{filename} disappeared from S3 while downloading (probably replaced by the "
+                    f"update function); listing the definitions again (attempt {attempt} of {DEF_DOWNLOAD_ATTEMPTS})"
+                )
+                continue
             logger.error(f"Failed to download {filename}: {str(e)}")
             raise
 
     DEFS_LOADED = True
     logger.info("Virus definitions updated successfully")
+
+
+def _is_not_found(error) -> bool:
+    """True if a boto3 error means the S3 object doesn't exist."""
+    code = getattr(error, 'response', {}).get('Error', {}).get('Code')
+    return code in ('404', 'NoSuchKey', 'NotFound')
 
 
 def scan_file(file_path: str) -> Tuple[str, str]:
@@ -304,7 +326,12 @@ def upload_defs_to_s3(s3_client, bucket: str, prefix: str, db_path: str, extra_a
 
         logger.info("All virus definitions uploaded successfully")
 
-        delete_superseded_defs_from_s3(s3_client, bucket, prefix, definition_files)
+        # Best effort: the new definitions are already uploaded, so a cleanup
+        # failure (including listing the bucket) mustn't fail the update.
+        try:
+            delete_superseded_defs_from_s3(s3_client, bucket, prefix, definition_files)
+        except Exception as e:
+            logger.error(f"Could not clean up superseded definitions in s3://{bucket}/{prefix}: {str(e)}", exc_info=True)
 
     except Exception as e:
         logger.error(f"Error uploading definitions to S3: {str(e)}")
