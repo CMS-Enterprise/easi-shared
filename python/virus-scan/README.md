@@ -164,7 +164,7 @@ The Lambda function requires these permissions:
 - **CloudWatch Logs**: Write logs
 - **CloudWatch Metrics**: Publish metrics
 - **S3 (Upload Bucket)**: Read, tag objects, check versioning
-- **S3 (Virus Definitions Bucket)**: Read definitions, list bucket
+- **S3 (Virus Definitions Bucket)**: Read definitions, list bucket. The update function (`update.lambda_handler`) also needs write and `s3:DeleteObject` on the definitions prefix: it uploads new definitions and deletes ones freshclam has replaced (see below).
 - **SNS** (optional): Publish notifications
 - **KMS** (if using encrypted S3): Decrypt objects
 
@@ -259,6 +259,13 @@ aws s3 sync clamAV-def/ s3://aws-cms-cmmi-mint-dev-app-virus-scans/clamav_defs/
 ```
 
 Or automate with a scheduled Lambda/EventBridge rule.
+
+### Update function behavior
+
+The update function (`update.lambda_handler`) runs freshclam, then uploads the definitions to S3.
+
+- **freshclam failures fail the invocation.** Any exit code other than 0 or 1 (for example 2 for a bad config file, 5 for an unreachable mirror) raises, so the failure shows up in the function's `Errors` metric instead of quietly re-uploading old definitions.
+- **Superseded definitions are deleted from S3.** When freshclam applies an incremental update it replaces a database's `.cvd` with a `.cld` (or the reverse on a full re-download). After uploading, the function deletes the S3 copy with the other extension, so the scan function doesn't load both. It only deletes a file when the same database exists locally with the other extension. A failed delete is logged as an error and doesn't fail the update.
 
 ### Update ClamAV Layer
 
