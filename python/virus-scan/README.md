@@ -164,7 +164,7 @@ The Lambda function requires these permissions:
 - **CloudWatch Logs**: Write logs
 - **CloudWatch Metrics**: Publish metrics
 - **S3 (Upload Bucket)**: Read, tag objects, check versioning
-- **S3 (Virus Definitions Bucket)**: Read definitions, list bucket
+- **S3 (Virus Definitions Bucket)**: Read definitions, list bucket. The update function (`update.lambda_handler`) also needs write and `s3:DeleteObject` on the definitions prefix: it uploads new definitions and deletes ones freshclam has replaced (see below).
 - **SNS** (optional): Publish notifications
 - **KMS** (if using encrypted S3): Decrypt objects
 
@@ -259,6 +259,14 @@ aws s3 sync clamAV-def/ s3://aws-cms-cmmi-mint-dev-app-virus-scans/clamav_defs/
 ```
 
 Or automate with a scheduled Lambda/EventBridge rule.
+
+### Update function behavior
+
+The update function (`update.lambda_handler`) runs freshclam, then uploads the definitions to S3.
+
+- **freshclam failures fail the invocation.** Any exit code other than 0 or 1 (for example 2 for a bad config file, 5 for an unreachable mirror) raises, so the failure shows up in the function's `Errors` metric instead of quietly re-uploading old definitions.
+- **Superseded definitions are deleted from S3.** When freshclam applies an incremental update it replaces a database's `.cvd` with a `.cld` (or the reverse on a full re-download). After uploading, the function deletes the S3 copy with the other extension, so the scan function doesn't load both. It only deletes a file when the same database exists locally with the other extension and the S3 copy is older than its replacement. **The update function must run with reserved concurrency 1** (`reserved_concurrent_executions = 1`, set in the infra repos' anti-virus modules): the listing and deletes aren't atomic, so two overlapping runs could delete each other's uploads and leave no copy of a database in S3. A failed delete is logged as an error and doesn't fail the update. A scan that lists a file just before it's deleted re-lists the definitions and retries (up to 3 attempts), since the replacement is always uploaded before the old file is deleted.
+- **Warm scan functions drop superseded cached definitions.** After syncing with S3, the scan function deletes a cached `.cvd`/`.cld` that S3 no longer has once the same database with the other extension has been downloaded, so clamscan doesn't keep loading both.
 
 ### Update ClamAV Layer
 
