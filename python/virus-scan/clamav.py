@@ -405,12 +405,15 @@ def delete_superseded_defs_from_s3(s3_client, bucket: str, prefix: str, local_fi
     other extension (for example main.cvd in S3 and main.cld locally), so a
     database that is missing locally for some other reason is never removed.
 
-    It also has to be older in S3 than its replacement. If two updates
-    overlap and one publishes main.cld while the other publishes main.cvd
-    (incremental update versus full download), each sees the other's file
-    as superseded. Only the update whose replacement is newer deletes, so
-    the newer copy survives instead of both being deleted. On a timestamp
-    tie neither deletes, which leaves a harmless duplicate.
+    It also has to be older in S3 than its replacement, so a stale copy
+    is never preferred over a newer one. On a timestamp tie nothing is
+    deleted, which leaves a harmless duplicate.
+
+    This assumes a single writer: the update function must run with
+    reserved concurrency 1 (set in the infra repos' anti-virus modules).
+    The listing and the deletes aren't atomic, so two overlapping updates
+    could each delete the file the other just uploaded and leave neither
+    copy of a database in S3.
 
     A failed delete is logged but doesn't fail the update: the new
     definitions are already uploaded, and a leftover duplicate is harmless.
