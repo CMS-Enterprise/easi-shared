@@ -38,7 +38,13 @@ DEF_COUNTERPART = {'.cvd': '.cld', '.cld': '.cvd'}
 
 def list_s3_defs(s3_client, bucket, prefix) -> Dict[str, dict]:
     """
-    List the .cvd and .cld definition files in S3.
+    List the .cvd and .cld definition files directly under the prefix in S3.
+
+    Both the scan function (download_virus_definitions) and the update
+    function (delete_superseded_defs_from_s3) use this listing, so they agree
+    on which files are the definitions. Keys in nested "folders" under the
+    prefix (for example old/daily.cvd) are ignored: keyed by file name, they
+    would otherwise overwrite the real daily.cvd entry.
 
     Args:
         s3_client: Boto3 S3 client
@@ -49,14 +55,17 @@ def list_s3_defs(s3_client, bucket, prefix) -> Dict[str, dict]:
         Dictionary of file name to its S3 listing entry (Key, LastModified, ...)
     """
     s3_defs = {}
-    response = s3_client.list_objects_v2(Bucket=bucket, Prefix=prefix)
+    paginator = s3_client.get_paginator('list_objects_v2')
 
-    for s3_object in response.get('Contents', []):
-        filename = os.path.basename(s3_object['Key'])
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for s3_object in page.get('Contents', []):
+            filename = os.path.basename(s3_object['Key'])
 
-        # Skip directory markers, and only process .cvd and .cld files
-        if os.path.splitext(filename)[1] in DEF_COUNTERPART:
-            s3_defs[filename] = s3_object
+            # Only .cvd and .cld files directly under the prefix (this also skips directory markers)
+            if s3_object['Key'] != os.path.join(prefix, filename):
+                continue
+            if os.path.splitext(filename)[1] in DEF_COUNTERPART:
+                s3_defs[filename] = s3_object
 
     return s3_defs
 
@@ -172,7 +181,7 @@ def download_virus_definitions(s3_client, bucket, prefix):
                 logger.info(f"Downloaded {filename} successfully")
             break
         except Exception as e:
-            if _is_not_found(e) and attempt < DEF_DOWNLOAD_ATTEMPTS:
+            if is_not_found(e) and attempt < DEF_DOWNLOAD_ATTEMPTS:
                 logger.warning(
                     f"{filename} disappeared from S3 while downloading (probably replaced by the "
                     f"update function); listing the definitions again (attempt {attempt} of {DEF_DOWNLOAD_ATTEMPTS})"
@@ -215,7 +224,7 @@ def remove_superseded_local_defs(db_path: str, s3_defs: Dict[str, dict]):
                 logger.warning(f"Could not remove superseded cached {filename}: {str(e)}")
 
 
-def _is_not_found(error) -> bool:
+def is_not_found(error) -> bool:
     """True if a boto3 error means the S3 object doesn't exist."""
     code = getattr(error, 'response', {}).get('Error', {}).get('Code')
     return code in ('404', 'NoSuchKey', 'NotFound')
@@ -426,20 +435,12 @@ def delete_superseded_defs_from_s3(s3_client, bucket: str, prefix: str, local_fi
         local_files: Definition file names that were just uploaded
     """
     local = set(local_files)
-
-    # Only definition files directly under the prefix
-    s3_defs = {}
-    paginator = s3_client.get_paginator('list_objects_v2')
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        for s3_object in page.get('Contents', []):
-            filename = os.path.basename(s3_object['Key'])
-            if s3_object['Key'] == os.path.join(prefix, filename):
-                s3_defs[filename] = s3_object
+    s3_defs = list_s3_defs(s3_client, bucket, prefix)
 
     for filename, s3_object in s3_defs.items():
         s3_key = s3_object['Key']
         stem, ext = os.path.splitext(filename)
-        if ext not in DEF_COUNTERPART or filename in local:
+        if filename in local:
             continue
 
         replacement = stem + DEF_COUNTERPART[ext]
