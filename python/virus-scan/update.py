@@ -95,8 +95,7 @@ def lambda_handler(event, context):
         }
 
     except Exception as e:
+        # Re-raise so the invocation fails: Lambda then counts it in its Errors
+        # metric and retries it, instead of logging a 500 nobody sees.
         logger.error(f"Error updating virus definitions: {str(e)}", exc_info=True)
-        return {
-            'statusCode': 500,
-            'body': f'Error updating virus definitions: {str(e)}'
-        }
+        raise

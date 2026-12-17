@@ -31,3 +31,7 @@ python/virus-scan/deploy/*
 !python/virus-scan/deploy/.gitkeep
 python/virus-scan/layer/*
 !python/virus-scan/layer/.gitkeep
+
+# Python bytecode
+__pycache__/
+*.pyc
